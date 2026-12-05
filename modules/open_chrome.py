@@ -17,12 +17,12 @@ version:    26.01.20.5.08
 from modules.helpers import get_default_temp_profile, make_directories
 from config.settings import run_in_background, auto_manage_driver, disable_extensions, safe_mode, file_name, failed_file_name, logs_folder_path, generated_resume_path
 from config.questions import default_resume_path
-if auto_manage_driver:
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+try:
     import undetected_chromedriver as uc
-else: 
-    from selenium import webdriver
-    from selenium.webdriver.chrome.options import Options
-    # from selenium.webdriver.chrome.service import Service
+except Exception:       # abandoned package: if it ever fails to import, plain Selenium still works
+    uc = None
 import os, shutil, subprocess, sys
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support.ui import WebDriverWait
@@ -72,29 +72,44 @@ def get_managed_driver_path() -> str | None:
 
 def createChromeSession(isRetry: bool = False):
     make_directories([file_name,failed_file_name,logs_folder_path+"/screenshots",default_resume_path,generated_resume_path+"/temp"])
-    # Set up WebDriver with Chrome Profile
-    options = uc.ChromeOptions() if auto_manage_driver else Options()
-    # "--headless" is the legacy mode and is trivially detectable, "=new" runs the real browser.
-    if run_in_background:   options.add_argument("--headless=new")
-    if disable_extensions:  options.add_argument("--disable-extensions")
-
     print_lg("IF YOU HAVE MORE THAN 10 TABS OPENED, PLEASE CLOSE OR BOOKMARK THEM! Or it's highly likely that application will just open browser and not do anything!")
     profile_dir = find_default_profile_directory()
-    if isRetry:
-        print_lg("Will login with a guest profile, browsing history will not be saved in the browser!")
-    elif profile_dir and not safe_mode:
-        options.add_argument(f"--user-data-dir={profile_dir}")
-    else:
-        print_lg("Logging in with a guest profile, Web history will not be saved!")
-        options.add_argument(f"--user-data-dir={get_default_temp_profile()}")
-    if auto_manage_driver:
+
+    def build_options(options_class):
+        '''One place that decides the Chrome flags, so the fallback driver gets exactly the same ones.'''
+        built = options_class()
+        # "--headless" is the legacy mode, "=new" runs the real browser.
+        if run_in_background:   built.add_argument("--headless=new")
+        if disable_extensions:  built.add_argument("--disable-extensions")
+        if isRetry:
+            print_lg("Will login with a guest profile, browsing history will not be saved in the browser!")
+            built.add_argument(f"--user-data-dir={get_default_temp_profile()}")
+        elif profile_dir and not safe_mode:
+            built.add_argument(f"--user-data-dir={profile_dir}")
+        else:
+            print_lg("Logging in with a guest profile, Web history will not be saved!")
+            built.add_argument(f"--user-data-dir={get_default_temp_profile()}")
+        return built
+
+    driver = None
+    if auto_manage_driver and uc is not None:
+        options = build_options(uc.ChromeOptions)
         print_lg("Setting up the matching Chrome driver... This may take some time (this happens each run when auto_manage_driver is enabled).")
-        driver_path = get_managed_driver_path()
-        driver = uc.Chrome(options=options, driver_executable_path=driver_path) if driver_path else uc.Chrome(options=options)
-    else:
-        # ponytail: warning only, no stealth patching here. Set auto_manage_driver = True if LinkedIn starts blocking.
-        logger.warning("auto_manage_driver is False, so we're using plain Selenium with NO anti-detection at all. LinkedIn may flag or block this session, set auto_manage_driver = True in config/settings.py if that happens.")
-        driver = webdriver.Chrome(options=options) #, service=Service(executable_path="C:\\Program Files\\Google\\Chrome\\chromedriver-win64\\chromedriver.exe"))
+        try:
+            driver_path = get_managed_driver_path()
+            driver = uc.Chrome(options=options, driver_executable_path=driver_path) if driver_path else uc.Chrome(options=options)
+        except SessionNotCreatedException:
+            raise       # the caller retries with a guest profile
+        except Exception as e:
+            # undetected-chromedriver is abandoned and breaks on new Chrome releases. Don't let
+            # that stop the tool: plain Selenium (maintained; Selenium Manager downloads the
+            # matching driver itself) does the same job.
+            logger.warning("undetected-chromedriver failed (%s: %s). Falling back to standard Selenium.", type(e).__name__, e)
+    if driver is None:
+        options = build_options(Options)
+        if not auto_manage_driver:
+            logger.warning("auto_manage_driver is False: using standard Selenium. Selenium Manager still picks a matching driver for you.")
+        driver = webdriver.Chrome(options=options)
     driver.maximize_window()
     wait = WebDriverWait(driver, 5)
     actions = ActionChains(driver)

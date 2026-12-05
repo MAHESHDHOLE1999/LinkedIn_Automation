@@ -69,6 +69,15 @@ logs_folder_path = "logs/"
 # what went wrong, "ERROR" for only crashes. Anything unrecognised falls back to "INFO".
 log_level = "INFO"                  # "DEBUG", "INFO", "WARNING" or "ERROR" (case-insensitive)
 
+# Safety cap: stop after this many successful applications (Easy Apply + external links)
+# in one session. Bulk, fast-paced activity is what gets accounts restricted, and a few
+# well-targeted applications beat hundreds of scattershot ones. 0 means no cap.
+max_applications_per_run = 25       # Whole number, 0 = unlimited
+
+# Safety cap per calendar day, remembered between runs (so restarting the tool does not
+# reset it). 0 means no daily cap.
+max_applications_per_day = 40       # Whole number, 0 = unlimited
+
 # Set the maximum amount of time allowed to wait between each click in secs
 click_gap = 1                       # Enter max allowed secs to wait approximately. (Only Non Negative Integers Eg: 0,1,2,3,....)
 

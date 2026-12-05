@@ -4,7 +4,7 @@ There are two ways to set this up. Both need the same two things installed first
 **Python** and **Google Chrome**.
 
 - **Easy start (recommended)** — a double-click launcher that does the rest for you.
-  See [Quick start in the README](../README.md#-quick-start).
+  See [Setup and run in the README](../README.md#-setup-and-run).
 - **Manual install** — the classic route, described below. Use it if you want to run
   `runAiBot.py` yourself, or if the launcher does not work on your system.
 

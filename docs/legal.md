@@ -11,9 +11,29 @@ with. The authors and contributors accept no liability for how it is used.**
 
 Please consider the following:
 
-- **LinkedIn Policies**: LinkedIn has policies regarding automated activity on its platform.
-  It is your responsibility to review and comply with them before using this tool with your
-  account.
+- **LinkedIn Policies and account risk**: LinkedIn's User Agreement and its
+  [prohibited software and extensions policy](https://www.linkedin.com/help/linkedin/answer/a1341387)
+  restrict automated activity, and LinkedIn can limit or close accounts it believes use
+  automation. **This tool cannot make that risk zero and nobody can promise it.** You use it at
+  your own risk, and that includes the risk to your account. Read the policies yourself before
+  you start.
+
+## Using it responsibly (lowers risk, does not remove it)
+
+- **Keep volume low.** `max_applications_per_run` (default 25) stops a session early. Apply to
+  roles you would genuinely accept, not to everything. Do not run several sessions a day.
+- **Review before sending.** Keep `pause_before_submit` on and use `stop_before_submit` as a
+  dry run first to see what the tool would answer. Runs started from the control panel cannot
+  show pop-up dialogs, so dry-run there before trusting it.
+- **Make sure the answers are true.** The tool answers questions (work authorization, visa
+  sponsorship, salary, experience) from your configuration. You are the one making those
+  statements to employers, so check them.
+- **Do not share your login.** Use your own account on your own computer. The control panel
+  listens on this computer only and keeps a record of changes in `.audit.log`.
+- **Do not circumvent limits.** If LinkedIn shows a daily limit, a CAPTCHA, or a security
+  check, stop and handle it by hand. The tool stops by itself at the daily Easy Apply limit.
+- **Prefer official routes where you can**, such as LinkedIn job alerts and saved searches, and
+  use this tool only to save you repetitive typing.
 
 - **No Warranties or Guarantees**: This program is provided as-is, without any warranties or
   guarantees of any kind. The accuracy, reliability, and effectiveness of the program cannot

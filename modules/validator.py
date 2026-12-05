@@ -27,7 +27,7 @@ def check_int(var: int, var_name: str, min_value: int=0) -> bool | TypeError | V
     return True
 
 def check_boolean(var: bool, var_name: str) -> bool | ValueError:
-    if var == True or var == False: return True
+    if isinstance(var, bool): return True
     raise ValueError(f'The variable "{var_name}" in "{__validation_file_path}" expects a Boolean input `True` or `False`, not "{var}" of type "{type(var)}" instead!\n\nSolution:\nPlease open "{__validation_file_path}" and update "{var_name}" to either `True` or `False` (case-sensitive, T and F must be CAPITAL/uppercase).\nExample: `{var_name} = True`\n\nNOTE: Do NOT surround Boolean values in quotes ("True")X !\n\n')
 
 def check_string(var: str, var_name: str, options: list=[], min_length: int=0) -> bool | TypeError | ValueError:
@@ -166,6 +166,8 @@ def validate_secrets() -> None | ValueError | TypeError:
     check_string(llm_api_key, "llm_api_key")
     check_string(ai_provider, "ai_provider", ["openai", "deepseek", "gemini"])
     check_string(llm_model, "llm_model")
+    if llm_temperature is not None and (isinstance(llm_temperature, bool) or not isinstance(llm_temperature, (int, float)) or not 0 <= llm_temperature <= 2):
+        raise ValueError(f'Invalid input for llm_temperature in "{__validation_file_path}". Use None or a number between 0 and 2, not {llm_temperature!r}!')
 
 
 from config.settings import *
@@ -193,6 +195,11 @@ def validate_settings() -> None | ValueError | TypeError:
     check_string(logs_folder_path, "logs_folder_path", min_length=1)
 
     check_int(click_gap, "click_gap", 0)
+    check_int(max_applications_per_run, "max_applications_per_run", 0)
+    check_int(max_applications_per_day, "max_applications_per_day", 0)
+    check_string(log_level, "log_level", ["DEBUG", "INFO", "WARNING", "ERROR"])
+    check_boolean(stop_before_submit, "stop_before_submit")
+    check_boolean(showAiErrorAlerts, "showAiErrorAlerts")
 
     check_boolean(run_in_background, "run_in_background")
     check_boolean(disable_extensions, "disable_extensions")

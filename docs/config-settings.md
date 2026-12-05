@@ -32,6 +32,7 @@ Behaviour of the tool itself, rather than what it says in an application. Mostly
 
 | Setting | Default | What it does |
 |---|---|---|
+| `max_applications_per_run` | `25` | Stop after this many successful applications (Easy Apply plus external links) in one session. `0` means no cap. A modest cap is the simplest way to lower the chance of LinkedIn restricting your account — see [legal](legal.md) |
 | `click_gap` | `1` | Maximum seconds to wait between clicks. Non-negative whole numbers only |
 | `run_in_background` | `False` | Hide the Chrome window. May reduce performance. **Turning this on forces `pause_before_submit`, `pause_at_failed_question` and `run_non_stop` to `False`** — the safety pauses cannot work with no window to look at |
 | `disable_extensions` | `False` | Disable browser extensions. Better for performance |

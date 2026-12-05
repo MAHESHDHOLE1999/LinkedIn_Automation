@@ -583,7 +583,11 @@
             pane.textContent = '';
             logOffset = 0;
             fetch('/api/run', { method: 'POST' }).then(function (r) { return r.json(); })
-                .then(function (s) { setRunningUI(s.running, s.pid); refreshLogs(); })
+                .then(function (s) {
+                    setRunningUI(s.running, s.pid);
+                    if (s.error) { pane.textContent = s.error; alert(s.error); }
+                    refreshLogs();
+                })
                 .catch(function () {});
         }
 

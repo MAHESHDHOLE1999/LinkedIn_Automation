@@ -19,36 +19,122 @@ reachable only from your own machine.
 
 Click the image above to watch the demo, or use this link: https://youtu.be/gMbB1fWZDHw
 
-## 🚀 Quick start
+## 🚀 Setup and run
 
-New here, or not comfortable editing code? Use the built-in control panel. You set
-everything up in your web browser and run the tool with a button — no editing Python files,
-no terminal commands.
+Follow these steps in order. You only need to do steps 1 to 3 once.
 
-1. **Install Python once.** Get it from https://www.python.org/downloads/ (on Windows, tick
-   **"Add Python to PATH"** during install). You also need
-   [Google Chrome](https://www.google.com/chrome).
-2. **Download this project** (green "Code" button → "Download ZIP", then unzip; or clone it).
-3. **Double-click the launcher for your system:**
-    - **macOS:** `start.command`
-    - **Windows:** `start.bat`
-    - **Linux:** `start.sh` (run `./start.sh` in a terminal)
+### Step 1: Install Python
 
-    The first run sets things up automatically (it may take a minute). After that it's quick.
-4. Your browser opens the **control panel** automatically (the exact address, e.g.
-   `http://127.0.0.1:5000`, is shown in the launcher window). Fill in the tabs —
-   **Account, Profile, Search, Filters, Run settings** — and click **Save**.
-5. Go to the **Run** tab and click **Start**. A Chrome window opens and begins applying —
-   keep it in the foreground. You can watch progress in the log and click **Stop** any time.
+1. Go to https://www.python.org/downloads/ and download Python (version 3.10 or newer).
+2. Open the installer.
+3. **Windows only:** tick the box **"Add Python to PATH"** at the bottom of the first screen.
+4. Click **Install Now** and wait for it to finish.
 
-Your settings are saved locally in `user_config.json`. If you prefer the classic setup,
-editing `config/*.py` by hand still works exactly as before — see
-[Installation](docs/install.md) and [Configuration](docs/configuration.md).
+### Step 2: Install Google Chrome
 
-> **Tip for your first run:** set `stop_before_submit = True` in `config/settings.py` to have
-> the tool fill in every application and stop at the Review step without submitting, so you
-> can see what it would say before you trust it.
-> [More on dry runs](docs/config-settings.md#dry-runs-stop_before_submit).
+Download and install Chrome from https://www.google.com/chrome. If you already have it,
+skip this step.
+
+### Step 3: Download this project
+
+1. At the top of this GitHub page, click the green **Code** button.
+2. Click **Download ZIP**.
+3. Unzip the file into a folder you can find again, such as your Desktop.
+
+### Step 4: Start the tool
+
+Open the project folder and double-click the file for your computer:
+
+| Your computer | File to double-click |
+|---|---|
+| Windows | `start.bat` |
+| Mac | `start.command` |
+| Linux | `start.sh` |
+
+A black window opens. **The first time, it installs everything it needs, which takes a
+minute or two.** Leave this window open the whole time you use the tool.
+
+### Step 5: Fill in your details
+
+Your web browser opens a page called the **control panel**. If it doesn't open by itself,
+copy the address shown in the black window (for example `http://127.0.0.1:5000`) into
+your browser.
+
+Go through each tab and fill it in:
+
+1. **Account:** your LinkedIn email and password (optional: leave them blank to log in yourself in Chrome).
+2. **Profile:** your name, phone number, address and where your resume file is.
+3. **Search:** the job titles you want, for example `Python Developer`.
+4. **Filters:** location, experience level, remote or on-site, and so on.
+5. **Run settings:** how the tool behaves while it runs.
+
+Click **Save** when you're done.
+
+### Step 6: Do a test run first
+
+Before applying for real, turn on test mode so the tool fills in applications **without
+sending them**:
+
+1. Open the `config` folder and open `settings.py` in a text editor such as Notepad.
+2. Find the line `stop_before_submit = False`.
+3. Change `False` to `True` and save the file.
+
+Now follow Step 7 and watch what the tool writes. When you're happy with it, change
+`True` back to `False` to apply for real.
+
+### Step 7: Start applying
+
+1. In the control panel, open the **Run** tab.
+2. Click **Start**.
+3. A Chrome window opens and starts applying to jobs. Keep it on screen and don't use
+   it while the tool is working.
+4. Click **Stop** whenever you want to stop.
+
+**Next time,** just repeat Step 4 and Step 7. Your details are saved.
+
+### Good to know
+
+- **It stops on its own after 25 applications per run and 40 per day.** This helps keep
+  your LinkedIn account safe. You can change these numbers in the **Run settings** tab.
+- **If LinkedIn asks you to prove you're human** (a security check or CAPTCHA), the tool
+  stops and waits for you. Solve it yourself in the Chrome window.
+- **Your details stay on your computer.** Nothing is uploaded anywhere.
+
+### Something not working?
+
+| Problem | What to do |
+|---|---|
+| "Python was not found" | Install Python again and make sure you tick **"Add Python to PATH"** (Step 1) |
+| The black window closes straight away | Delete the `.venv` folder in the project folder, then try Step 4 again |
+| Chrome shows an error | Update Chrome to the latest version, then try again |
+| The control panel page won't open | Copy the exact address shown in the black window into your browser |
+
+Still stuck? Watch the [setup video](https://youtu.be/f9rdz74e1lM) or ask on
+[Discord](https://discord.gg/fFp7uUzWCY).
+
+### For advanced users: run from the terminal
+
+If you'd rather use commands than the launcher:
+
+```bash
+# 1. Create a virtual environment (optional, but recommended)
+python -m venv .venv
+.venv\Scripts\Activate.ps1        # Windows (PowerShell)
+source .venv/bin/activate         # Mac / Linux
+
+# 2. Install the packages
+pip install -r requirements.txt
+
+# 3. Run it
+python app.py                     # the control panel
+python runAiBot.py                # or run the bot directly, without the panel
+```
+
+You can also set everything by editing the files in the `config/` folder instead of using
+the control panel. See [Installation](docs/install.md) and
+[Configuration](docs/configuration.md).
+
+To run the tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
 
 ## 📚 Documentation
 

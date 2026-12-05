@@ -20,7 +20,6 @@ SECURITY: this app handles LinkedIn credentials, so it binds to 127.0.0.1 only
 '''
 
 from flask import Flask, request, jsonify, render_template
-from flask_cors import CORS
 import csv
 from datetime import datetime
 import os
@@ -31,21 +30,77 @@ import signal
 import subprocess
 import threading
 import importlib
+from urllib.parse import urlsplit
 
 import config_schema
 from config import _overrides
 from modules import updater
 
 app = Flask(__name__)
-CORS(app)
+# No CORS on purpose: only this panel's own pages may talk to this server. Enabling
+# CORS would let any website open in your browser read your saved credentials.
 
 # Project root is the folder this file lives in.
 ROOT = os.path.dirname(os.path.abspath(__file__))
 USER_CONFIG_PATH = _overrides.USER_CONFIG_PATH
 LOG_PATH = os.path.join(ROOT, ".bot_run.log")
 PID_PATH = os.path.join(ROOT, ".bot_run.pid")
+AUDIT_PATH = os.path.join(ROOT, ".audit.log")
 
-PATH = 'all excels/'
+# History CSV folder, anchored to the project root so the history page works no matter
+# which directory the panel was started from.
+PATH = os.path.join(ROOT, 'all excels') + os.sep
+
+# Secrets are never sent back to the browser. The panel shows this placeholder instead,
+# and a save that still contains it leaves the stored secret untouched.
+SECRET_MASK = "********"
+
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+# ===========================================================================
+# Request guard + audit trail
+# ===========================================================================
+def _audit(event: str, detail: str = "") -> None:
+    '''Append one line to .audit.log: who/what/when. Never records secret values.'''
+    try:
+        line = "%s  %-6s  %s  %s\n" % (
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            request.remote_addr or "-", event, detail)
+        with open(AUDIT_PATH, "a", encoding="utf-8") as audit_file:
+            audit_file.write(line)
+    except Exception:
+        pass    # auditing must never break a request
+
+
+@app.before_request
+def _guard_request():
+    '''
+    Defence for a credential-handling local server:
+      * Host must be a loopback name -> blocks DNS-rebinding attacks.
+      * State-changing requests that carry an Origin header must come from this very
+        server -> blocks other websites from driving the panel (CSRF).
+    '''
+    try:
+        host = urlsplit("//" + (request.host or "")).hostname or ""
+    except ValueError:
+        host = ""
+    if host not in _LOCAL_HOSTS:
+        _audit("BLOCKED", "bad Host header %r on %s" % (request.host, request.path))
+        return jsonify({"error": "Forbidden host"}), 403
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+            _audit("BLOCKED", "cross-origin %s %s from %r" % (request.method, request.path, origin))
+            return jsonify({"error": "Cross-origin request refused"}), 403
+
+
+@app.after_request
+def _audit_mutations(response):
+    '''Record every state-changing call (config save, run, stop, update, history edit).'''
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        _audit(request.method, "%s -> %s" % (request.path, response.status_code))
+    return response
 
 
 # ===========================================================================
@@ -242,9 +297,11 @@ _UPDATE_BAR = '''
         bar.style.display = 'block';
     }).catch(function () {});
     btn.addEventListener('click', function () {
+        if (!window.confirm('This downloads and installs the newest code from GitHub. Only continue if you trust the project. Update now?')) return;
         btn.disabled = true;
         text.textContent = 'Updating, please wait...';
-        fetch('/api/update', {method: 'POST'}).then(function (r) { return r.json(); }).then(function (d) {
+        fetch('/api/update', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                              body: JSON.stringify({confirm: true})}).then(function (r) { return r.json(); }).then(function (d) {
             text.textContent = d.ok ? 'Updated. Close this window and start the app again.'
                                     : 'Update failed. ' + d.message;
             btn.style.display = 'none';
@@ -334,14 +391,24 @@ def api_schema():
     return jsonify(config_schema.SCHEMA)
 
 
+def _masked(config: dict) -> dict:
+    '''Copy of `config` with every password-type value replaced by SECRET_MASK (when set).'''
+    safe = copy.deepcopy(config)
+    for field in config_schema.iter_fields():
+        section = safe.get(field["config_module"])
+        if field["type"] == "password" and isinstance(section, dict) and section.get(field["key"]):
+            section[field["key"]] = SECRET_MASK
+    return safe
+
+
 @app.route('/api/config', methods=['GET'])
 def api_get_config():
     '''
     Returns the effective config: pristine defaults overlaid with the current
     user_config.json, grouped by config module (secrets, personals, questions,
-    search, settings).
+    search, settings). Secrets (passwords, API keys) are masked.
     '''
-    return jsonify(_effective_config())
+    return jsonify(_masked(_effective_config()))
 
 
 @app.route('/api/config', methods=['POST'])
@@ -370,10 +437,16 @@ def api_save_config():
             if field is None:
                 unknown.append(f"{section}.{key}")
                 continue
+            if field["type"] == "password" and value == SECRET_MASK:
+                continue    # the browser echoed the placeholder back: keep the stored secret
             try:
-                coerced.setdefault(section, {})[key] = _coerce(field["type"], value)
+                new_value = _coerce(field["type"], value)
             except ValueError as err:
                 return jsonify({"error": f"Invalid value for '{section}.{key}': {err}"}), 400
+            options = field.get("options")
+            if field["type"] == "select" and options and new_value not in options:
+                return jsonify({"error": f"Invalid value for '{section}.{key}': must be one of {options}"}), 400
+            coerced.setdefault(section, {})[key] = new_value
 
     if unknown:
         return jsonify({"error": "Unknown settings rejected", "unknown": unknown}), 400
@@ -393,7 +466,31 @@ def api_save_config():
     except OSError as err:
         return jsonify({"error": f"Could not save settings: {err}"}), 500
 
-    return jsonify(current)
+    # Names only, never values: the audit log must not become a second place for secrets.
+    changed = ", ".join("%s.%s" % (s, k) for s, vals in coerced.items() for k in vals)
+    _audit("CONFIG", "saved: " + (changed or "(no changes)"))
+    return jsonify(_masked(current))
+
+
+def _preflight() -> str | None:
+    '''
+    Run the same validator the bot runs at startup, in a fresh interpreter so it sees
+    the CURRENT user_config.json. Returns a readable problem, or None if all is well.
+    '''
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", "from modules.validator import validate_config; validate_config()"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60)
+    except Exception as err:
+        return "Could not check your settings: %s" % err
+    if result.returncode == 0:
+        return None
+    lines = [ln for ln in result.stderr.strip().splitlines() if ln.strip()]
+    # The validator's message is the last exception line plus its "Solution" text.
+    for index, line in enumerate(lines):
+        if line.startswith(("TypeError", "ValueError")):
+            return "\n".join(lines[index:])
+    return lines[-1] if lines else "Your settings did not pass validation."
 
 
 @app.route('/api/run', methods=['POST'])
@@ -404,6 +501,9 @@ def api_run():
         if _is_running():
             return jsonify({"running": True, "pid": _bot_proc.pid,
                             "message": "The tool is already running."})
+        problem = _preflight()
+        if problem:
+            return jsonify({"running": False, "error": "Fix your settings first:\n" + problem}), 400
         try:
             # Truncate the log at the start of each run.
             log_file = open(LOG_PATH, "w", encoding="utf-8")
@@ -520,6 +620,9 @@ def api_update_check():
 @app.route('/api/update', methods=['POST'])
 def api_update():
     '''Saves the live settings, then fast-forwards this clone to the newest commit.'''
+    body = request.get_json(silent=True)
+    if not (isinstance(body, dict) and body.get("confirm") is True):
+        return jsonify({"ok": False, "message": "Update must be explicitly confirmed."}), 400
     try:
         _freeze_config()
     except OSError as err:

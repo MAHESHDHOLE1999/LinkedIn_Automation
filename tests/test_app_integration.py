@@ -68,6 +68,86 @@ def test_config_save_rejects_unknown_section(client, tmp_path, monkeypatch):
     assert resp.status_code == 400
 
 
+# ------------------------------- security guard -----------------------------
+def _isolate_config(tmp_path, monkeypatch):
+    import app
+    import config._overrides as overrides
+    cfg_path = str(tmp_path / "user_config.json")
+    monkeypatch.setattr(app, "USER_CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(overrides, "USER_CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(app, "AUDIT_PATH", str(tmp_path / ".audit.log"))
+    return cfg_path
+
+
+def test_secrets_are_masked_in_get_and_post_response(client, tmp_path, monkeypatch):
+    cfg_path = _isolate_config(tmp_path, monkeypatch)
+    resp = client.post("/api/config", json={"secrets": {"password": "hunter2-real"}})
+    assert resp.status_code == 200
+    assert "hunter2-real" not in resp.get_data(as_text=True)
+    assert "hunter2-real" not in client.get("/api/config").get_data(as_text=True)
+    with open(cfg_path, encoding="utf-8") as f:
+        assert json.load(f)["secrets"]["password"] == "hunter2-real"
+
+
+def test_saving_the_mask_keeps_the_stored_secret(client, tmp_path, monkeypatch):
+    import app
+    cfg_path = _isolate_config(tmp_path, monkeypatch)
+    client.post("/api/config", json={"secrets": {"password": "hunter2-real"}})
+    client.post("/api/config", json={"secrets": {"password": app.SECRET_MASK}})
+    with open(cfg_path, encoding="utf-8") as f:
+        assert json.load(f)["secrets"]["password"] == "hunter2-real"
+
+
+def test_select_value_outside_options_is_rejected(client, tmp_path, monkeypatch):
+    cfg_path = _isolate_config(tmp_path, monkeypatch)
+    resp = client.post("/api/config", json={"settings": {"log_level": "LOUD"}})
+    assert resp.status_code == 400
+    assert not os.path.exists(cfg_path)
+
+
+def test_cross_origin_post_is_refused(client, tmp_path, monkeypatch):
+    _isolate_config(tmp_path, monkeypatch)
+    resp = client.post("/api/config", json={"secrets": {"use_AI": True}},
+                       headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+
+
+def test_same_origin_post_is_allowed(client, tmp_path, monkeypatch):
+    _isolate_config(tmp_path, monkeypatch)
+    resp = client.post("/api/config", json={"secrets": {"use_AI": True}},
+                       headers={"Origin": "http://localhost"})
+    assert resp.status_code == 200
+
+
+def test_foreign_host_header_is_refused(client):
+    assert client.get("/api/config", headers={"Host": "evil.example"}).status_code == 403
+
+
+def test_no_cors_headers_are_sent(client):
+    resp = client.get("/api/schema", headers={"Origin": "https://evil.example"})
+    assert "Access-Control-Allow-Origin" not in resp.headers
+
+
+def test_config_changes_are_audited_without_values(client, tmp_path, monkeypatch):
+    _isolate_config(tmp_path, monkeypatch)
+    client.post("/api/config", json={"secrets": {"password": "hunter2-real"}})
+    audit = (tmp_path / ".audit.log").read_text(encoding="utf-8")
+    assert "secrets.password" in audit
+    assert "hunter2-real" not in audit
+
+
+def test_update_requires_explicit_confirmation(client):
+    assert client.post("/api/update").status_code == 400
+
+
+def test_run_refuses_to_start_when_settings_are_invalid(client, monkeypatch):
+    import app
+    monkeypatch.setattr(app, "_preflight", lambda: "bad setting")
+    resp = client.post("/api/run")
+    assert resp.status_code == 400
+    assert "bad setting" in resp.get_json()["error"]
+
+
 # ------------------------------ applied-jobs CSV ----------------------------
 _CSV_COLUMNS = ['Job ID', 'Title', 'Company', 'HR Name', 'HR Link',
                 'Job Link', 'External Job link', 'Date Applied']

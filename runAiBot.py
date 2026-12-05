@@ -46,6 +46,7 @@ from modules.open_chrome import *
 from modules.helpers import *
 from modules.clickers_and_finders import *
 from modules.validator import validate_config
+from modules import safety
 
 if use_AI:
     from modules.ai.connections import create_ai_client, extract_skills, answer_question, close_ai_client
@@ -107,6 +108,21 @@ external_jobs_count = 0
 failed_count = 0
 skip_count = 0
 dailyEasyApplyLimitReached = False
+
+
+stopped_by_wall = False     # set when LinkedIn shows a security check / sign-in wall
+
+
+def application_cap_reached() -> bool:
+    '''
+    True when this session should stop applying: the per-run cap (`max_applications_per_run`),
+    the per-day cap (`max_applications_per_day`, remembered across restarts), or a
+    LinkedIn security check. 0 = no cap.
+    '''
+    cap = globals().get("max_applications_per_run", 0)
+    if cap and (easy_applied_count + external_jobs_count) >= cap:
+        return True
+    return stopped_by_wall or safety.daily_cap_reached(globals().get("max_applications_per_day", 0))
 
 re_experience = re.compile(r'[(]?\s*(\d+)\s*[)]?\s*[-to]*\s*\d*[+]*\s*year[s]?', re.IGNORECASE)
 
@@ -1164,9 +1180,10 @@ def apply_to_jobs(search_terms: list[str]) -> None:
     applied_jobs = get_applied_job_ids()
     rejected_jobs = set()
     blacklisted_companies = set()
-    global current_city, failed_count, skip_count, easy_applied_count, external_jobs_count, tabs_count, pause_before_submit, pause_at_failed_question, useNewResume
+    global current_city, failed_count, skip_count, easy_applied_count, external_jobs_count, tabs_count, pause_before_submit, pause_at_failed_question, useNewResume, stopped_by_wall
     current_city = current_city.strip()
 
+    layout_misses = 0
     if randomize_search_order:  shuffle(search_terms)
     for searchTerm in search_terms:
         driver.get(f"https://www.linkedin.com/jobs/search/?keywords={searchTerm}")
@@ -1174,6 +1191,20 @@ def apply_to_jobs(search_terms: list[str]) -> None:
         print_lg(f'\n>>>> Now searching for "{searchTerm}" <<<<\n\n')
 
         apply_filters()
+
+        # Did LinkedIn change the page? Cards and the filters button are what every run needs.
+        if safety.block_detected(driver):
+            stopped_by_wall = True
+            print_lg("LinkedIn is asking for a security check / sign-in. Stopping so you can handle it by hand.")
+            return
+        if not safety.layout_ok(driver, "//li[@data-occludable-job-id]", '//button[normalize-space()="All filters"]'):
+            layout_misses += 1
+            logger.warning('The job search page for "%s" does not look as expected (LinkedIn may have changed it). Misses in a row: %d', searchTerm, layout_misses)
+            if layout_misses >= 3:
+                print_lg("\n###############  The LinkedIn page layout looks different from what this tool expects (3 searches in a row). Stopping instead of guessing; the tool needs an update.  ###############\n")
+                return
+            continue
+        layout_misses = 0
 
         current_count = 0
         try:
@@ -1196,6 +1227,14 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     job_index += 1
                     if keep_screen_awake: pyautogui.press('shiftright')
                     if current_count >= switch_number: break
+                    if safety.block_detected(driver):
+                        stopped_by_wall = True
+                        print_lg("\n###############  LinkedIn is asking for a security check / sign-in. Stopping so you can handle it by hand, then start again.  ###############\n")
+                        screenshot(driver, "wall", "Security check")
+                        return
+                    if application_cap_reached():
+                        print_lg("\n###############  Application cap reached (per run or per day). Stopping to keep your account safe.  ###############\n")
+                        return
                     print_lg("\n-@-\n")
 
                     job_id,title,company,work_location,work_style,skip = get_job_main_details(job, blacklisted_companies, rejected_jobs)
@@ -1443,6 +1482,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     if application_link == "Easy Applied": easy_applied_count += 1
                     else:   external_jobs_count += 1
                     applied_jobs.add(job_id)
+                    safety.record_application()     # persisted, so the daily cap survives restarts
 
 
 
@@ -1470,7 +1510,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
         
 def run(total_runs: int) -> int:
-    if dailyEasyApplyLimitReached:
+    if dailyEasyApplyLimitReached or application_cap_reached():
         return total_runs
     print_lg("\n########################################################################################################################\n")
     print_lg(f"Date and Time: {datetime.now()}")
@@ -1480,7 +1520,7 @@ def run(total_runs: int) -> int:
     print_lg("########################################################################################################################\n")
     # Only wait between cycles when there is actually going to be another cycle. This used
     # to run at the end of every single run, which reads as a 10 minute hang.
-    if run_non_stop and not dailyEasyApplyLimitReached:
+    if run_non_stop and not dailyEasyApplyLimitReached and not application_cap_reached():
         print_lg("Sleeping for 10 min...")
         sleep(300)
         print_lg("Few more min... Gonna start with in next 5 min...")
@@ -1528,7 +1568,7 @@ def main() -> None:
                 total_runs = run(total_runs)
                 sort_by = "Most recent" if sort_by == "Most relevant" else "Most relevant"
             total_runs = run(total_runs)
-            if dailyEasyApplyLimitReached:
+            if dailyEasyApplyLimitReached or application_cap_reached():
                 break
         
 
