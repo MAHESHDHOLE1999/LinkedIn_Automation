@@ -214,6 +214,20 @@
         table.jobs a:hover { text-decoration: underline; }
         .tick { color: var(--ok); font-weight: 700; }
         .muted-small { color: var(--muted); font-size: 13px; }
+        /* Resume upload */
+        .resume-box { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .resume-current { font-size: 14px; flex: 1 1 260px; }
+        .resume-current.missing { color: var(--warn); }
+        .resume-box input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+        .field-msg { font-size: 13px; margin: 8px 0 0; min-height: 1em; }
+        .field-msg.ok { color: var(--ok); }
+        .field-msg.err { color: var(--danger); }
+        /* "You need to do something" banner on the Run tab, driven by the log. */
+        .alert-box {
+            display: none; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
+            border-radius: 10px; padding: 12px 14px; font-size: 14px; margin-bottom: 14px;
+        }
+        .alert-box.show { display: block; }
 
         /* --- Responsive --- */
         @media (max-width: 640px) {
@@ -314,6 +328,85 @@
             return wrap;
         }
 
+        var RESUME_EXTS = ['.pdf', '.doc', '.docx'];
+        var RESUME_MAX_BYTES = 2 * 1024 * 1024;
+
+        function formatSize(bytes) {
+            return bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+        }
+
+        function makeResumeControl(field) {
+            var wrap = el('div', {});
+            var box = el('div', { class: 'resume-box' });
+            var current = el('span', { class: 'resume-current', text: 'Checking for an uploaded resume...' });
+            var input = el('input', { type: 'file', id: fieldId(field), accept: RESUME_EXTS.join(',') });
+            var btn = el('button', { class: 'btn secondary', type: 'button', text: 'Upload resume' });
+            var msg = el('p', { class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+            box.appendChild(current);
+            box.appendChild(input);
+            box.appendChild(btn);
+            wrap.appendChild(box);
+            wrap.appendChild(msg);
+
+            function showMsg(kind, text) { msg.className = 'field-msg' + (kind ? ' ' + kind : ''); msg.textContent = text; }
+            function showCurrent(info) {
+                if (info && info.exists) {
+                    current.className = 'resume-current';
+                    current.textContent = 'Current: ' + info.name + ' (' + formatSize(info.size) + ')';
+                    btn.textContent = 'Replace resume';
+                } else {
+                    current.className = 'resume-current missing';
+                    current.textContent = (info && info.path)
+                        ? 'The saved resume "' + info.name + '" was not found on this computer. Please upload it again.'
+                        : 'No resume uploaded yet.';
+                    btn.textContent = 'Upload resume';
+                }
+            }
+
+            fetch('/api/resume').then(function (r) { return r.json(); }).then(showCurrent)
+                .catch(function () { current.textContent = 'Could not check the current resume.'; });
+
+            btn.addEventListener('click', function () { input.click(); });
+            input.addEventListener('change', function () {
+                var file = input.files && input.files[0];
+                if (!file) return;
+                input.value = '';          // so picking the same file again still fires change
+                var dot = file.name.lastIndexOf('.');
+                var ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : '';
+                if (RESUME_EXTS.indexOf(ext) < 0) {
+                    return showMsg('err', '"' + file.name + '" is not supported. Please choose a PDF, DOC or DOCX file.');
+                }
+                if (file.size === 0) {
+                    return showMsg('err', '"' + file.name + '" is empty. Please choose your actual resume file.');
+                }
+                if (file.size > RESUME_MAX_BYTES) {
+                    return showMsg('err', '"' + file.name + '" is ' + formatSize(file.size) + '. LinkedIn accepts resumes up to 2 MB - please export a smaller PDF.');
+                }
+                var form = new FormData();
+                form.append('resume', file);
+                btn.disabled = true;
+                showMsg('', 'Uploading ' + file.name + '...');
+                fetch('/api/resume', { method: 'POST', body: form }).then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+                }).then(function (res) {
+                    btn.disabled = false;
+                    if (!res.ok || !res.body.ok) {
+                        return showMsg('err', (res.body && res.body.error) || 'Upload failed. Please try again.');
+                    }
+                    showCurrent(res.body);
+                    // Keep the saved path in sync so a later Save doesn't think it changed.
+                    if (!CONFIG.questions) CONFIG.questions = {};
+                    if (!BASELINE.questions) BASELINE.questions = {};
+                    CONFIG.questions.default_resume_path = BASELINE.questions.default_resume_path = res.body.path;
+                    showMsg('ok', 'Uploaded. This resume will be used for your next applications.');
+                }).catch(function () {
+                    btn.disabled = false;
+                    showMsg('err', 'Could not reach the app to upload. Is the control panel window still open?');
+                });
+            });
+            return wrap;
+        }
+
         function makeModelControl(field, value) {
             var wrap = el('div', {});
             var input = el('input', { type: 'text', id: fieldId(field), list: datalistId(field), autocomplete: 'off' });
@@ -359,6 +452,9 @@
             }
             if (field.type === 'password') {
                 return makePasswordControl(id, asText(value));
+            }
+            if (field.type === 'resume') {
+                return makeResumeControl(field);
             }
             if (field.models_by_provider) {
                 return makeModelControl(field, asText(value));
@@ -502,6 +598,7 @@
             statusLine.appendChild(el('span', { class: 'dot', id: 'statusDot' }));
             statusLine.appendChild(el('span', { id: 'statusText', text: 'Checking status...' }));
             runbox.appendChild(statusLine);
+            runbox.appendChild(el('div', { class: 'alert-box', id: 'actionBox', role: 'alert' }));
 
             var actions = el('div', { class: 'run-actions' });
             var startBtn = el('button', { class: 'btn', id: 'startBtn', type: 'button', text: 'Start' });
@@ -569,11 +666,27 @@
                         if (pane.textContent === 'No activity yet.') pane.textContent = '';
                         var atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 20;
                         pane.textContent += data.content;
+                        showActionNeeded(data.content);
                         if (atBottom) pane.scrollTop = pane.scrollHeight;
                     }
                     if (typeof data.next_offset === 'number') logOffset = data.next_offset;
                 })
                 .catch(function () {});
+        }
+
+        // The bot prefixes lines the user must act on with this marker (see modules/helpers.py).
+        var ACTION_MARK = '[ACTION REQUIRED]';
+        function showActionNeeded(chunk) {
+            var box = document.getElementById('actionBox');
+            if (!box) return;
+            var lines = chunk.split('\n').filter(function (l) { return l.indexOf(ACTION_MARK) >= 0; });
+            if (lines.length) {
+                var last = lines[lines.length - 1];
+                box.textContent = 'Action needed: ' + last.slice(last.indexOf(ACTION_MARK) + ACTION_MARK.length).trim();
+                box.classList.add('show');
+            } else if (/Login (successful|detected)/.test(chunk)) {
+                box.classList.remove('show');
+            }
         }
 
         function startBot() {
@@ -582,6 +695,8 @@
             var pane = document.getElementById('logPane');
             pane.textContent = '';
             logOffset = 0;
+            var box = document.getElementById('actionBox');
+            if (box) box.classList.remove('show');
             fetch('/api/run', { method: 'POST' }).then(function (r) { return r.json(); })
                 .then(function (s) {
                     setRunningUI(s.running, s.pid);
@@ -666,6 +781,7 @@
             var node = document.getElementById(fieldId(field));
             if (!node) return undefined;
             if (field.type === 'bool') return node.checked;
+            if (field.type === 'resume') return undefined;  // saved by its own upload, not by Save
             if (field.type === 'list') {
                 return node.value.split(',').map(function (s) { return s.trim(); })
                     .filter(function (s) { return s !== ''; });

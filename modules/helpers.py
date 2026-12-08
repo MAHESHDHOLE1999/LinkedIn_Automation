@@ -276,13 +276,53 @@ def human_type(target, text: str) -> None:
         if randint(1,40) == 1: buffer(1)
 
 
-def manual_login_retry(is_logged_in: callable, limit: int = 2) -> None:
+class LoginRequiredError(RuntimeError):
+    '''Raised when the user is still not logged in to LinkedIn after the manual-login window.'''
+
+
+# Marker the control panel looks for in the log to show an "action needed" banner.
+ACTION_REQUIRED = "[ACTION REQUIRED]"
+
+
+def manual_login_retry(is_logged_in: callable, limit: int = 2, interactive: bool = True,
+                       timeout: float = 300, poll_every: float = 3) -> None:
     '''
-    Function to ask and validate manual login
+    Wait for the user to log in to LinkedIn by hand in the open Chrome window.
+
+    * interactive=True (launched from a terminal): ask with a dialog, as before. After
+      `limit` tries the user may click "Skip Confirmation" to carry on anyway.
+    * interactive=False (launched from the control panel, or run_in_background): nobody
+      can click a dialog, so poll `is_logged_in()` every `poll_every` seconds for up to
+      `timeout` seconds and tell the user once, in the log, what to do.
+
+    Raises `LoginRequiredError` when the non-interactive wait times out, so the caller can
+    stop cleanly with a clear message instead of looping forever.
     '''
+    if is_logged_in():
+        return
+
+    if not interactive:
+        minutes = max(1, round(timeout / 60))
+        print_lg(f"{ACTION_REQUIRED} LinkedIn login needed: please sign in (and finish any security "
+                 f"check / verification code) in the Chrome window the tool opened. "
+                 f"Waiting up to {minutes} min...")
+        deadline = datetime.now() + timedelta(seconds=timeout)
+        while datetime.now() < deadline:
+            sleep(poll_every)
+            try:
+                if is_logged_in():
+                    print_lg("Login detected, continuing.")
+                    return
+            except Exception as e:
+                # The page can be mid-navigation while the user types; just try again.
+                logger.debug("Login check failed, retrying: %s", e)
+        raise LoginRequiredError(
+            f"Not logged in to LinkedIn after waiting {minutes} min. Start the tool again and sign in "
+            "in the Chrome window when it opens, or check the LinkedIn email/password on the Account tab.")
+
+    from pyautogui import alert
     count = 0
     while not is_logged_in():
-        from pyautogui import alert
         print_lg("Seems like you're not logged in!")
         button = "Confirm Login"
         message = 'After you successfully Log In, please click "{}" button below.'.format(button)

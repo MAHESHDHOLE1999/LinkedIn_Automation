@@ -182,8 +182,13 @@ def is_logged_in_LN() -> bool:
     Function to check if user is logged-in in LinkedIn
     * Returns: `True` if user is logged-in or `False` if not
     '''
+    url = driver.current_url
+    # A security check / verification / sign-in wall is never "logged in".
+    if safety.looks_blocked(url): return False
+    # `li_at` is LinkedIn's session cookie: the most reliable signal, whatever page we're on.
+    if "linkedin.com" in url and driver.get_cookie("li_at"): return True
     # The feed URL now carries query params (?trk=...), so match a prefix, not the whole URL.
-    if driver.current_url.startswith("https://www.linkedin.com/feed"): return True
+    if url.startswith("https://www.linkedin.com/feed"): return True
     if try_linkText(driver, "Sign in"): return False
     # click=False: this is a check, it must not press Sign in as a side effect.
     if try_xp(driver, sign_in_button_xpath, False):  return False
@@ -201,10 +206,12 @@ def login_LN() -> None:
     '''
     # Find the username and password fields and fill them with user credentials
     driver.get("https://www.linkedin.com/login")
-    if username == "username@example.com" and password == "example_password":
-        pyautogui.alert("User did not configure username and password in secrets.py, hence can't login automatically! Please login manually!", "Login Manually","Okay")
-        print_lg("User did not configure username and password in secrets.py, hence can't login automatically! Please login manually!")
-        manual_login_retry(is_logged_in_LN, 2)
+    if not has_login_credentials():
+        msg = ("No LinkedIn email/password saved (Account tab in the control panel, or config/secrets.py), "
+               "so the tool can't sign in for you. Please log in manually in the Chrome window.")
+        pyautogui.alert(msg, "Login Manually", "Okay")
+        print_lg(f"{ACTION_REQUIRED} {msg}")
+        manual_login_retry(is_logged_in_LN, 2, interactive=interactive_session)
         return
     try:
         wait.until(EC.presence_of_element_located((By.LINK_TEXT, "Forgot password?")))
@@ -227,13 +234,60 @@ def login_LN() -> None:
         except Exception as e2:
             logger.warning("Couldn't Login! %s %s", e1, e2)
 
+    # Wait for LinkedIn to answer: the feed, a security check, or an error on the login page.
     try:
-        # Wait until we land on the feed. That URL now carries query params, so match a prefix.
-        wait.until(EC.url_contains("linkedin.com/feed"))
+        WebDriverWait(driver, 20).until(
+            lambda d: is_logged_in_url(d.current_url) or safety.looks_blocked(d.current_url)
+                      or login_error_message() is not None)
+    except Exception:
+        pass    # handled below: we look at where we ended up either way
+
+    if is_logged_in_LN():
         return print_lg("Login successful!")
-    except Exception as e:
-        logger.warning("Seems like login attempt failed! Possibly due to wrong credentials or already logged in! Try logging in manually! %s", e)
-        manual_login_retry(is_logged_in_LN, 2)
+
+    error = login_error_message()
+    if error:
+        print_lg(f"{ACTION_REQUIRED} LinkedIn rejected the sign-in: \"{error}\". Check the LinkedIn email and "
+                 "password on the Account tab (or config/secrets.py). Meanwhile you can log in manually "
+                 "in the Chrome window.")
+    elif safety.block_detected(driver):
+        print_lg(f"{ACTION_REQUIRED} LinkedIn is asking for a security check or verification code. "
+                 "Complete it in the Chrome window; the tool continues by itself once you're in.")
+    else:
+        print_lg(f"{ACTION_REQUIRED} Automatic login didn't finish. Please log in manually in the Chrome window.")
+    manual_login_retry(is_logged_in_LN, 2, interactive=interactive_session)
+
+
+def has_login_credentials() -> bool:
+    '''True when a real LinkedIn email and password are configured (not blank, not the samples).'''
+    user, pwd = (username or "").strip(), (password or "").strip()
+    return bool(user and pwd) and (user, pwd) != ("username@example.com", "example_password")
+
+
+def is_logged_in_url(url: str) -> bool:
+    '''Pages LinkedIn only shows to a signed-in member.'''
+    return url.startswith(("https://www.linkedin.com/feed", "https://www.linkedin.com/jobs",
+                           "https://www.linkedin.com/mynetwork", "https://www.linkedin.com/in/"))
+
+
+# Phrases LinkedIn's login page shows for bad credentials (lower-case).
+_LOGIN_ERROR_PHRASES = ("wrong email or password", "that's not the right password",
+                        "couldn't find a linkedin account", "please enter a valid",
+                        "please enter a password", "please enter an email")
+
+
+def login_error_message() -> str | None:
+    '''The credential error shown on the login page, if any. Never raises.'''
+    try:
+        if "/login" not in driver.current_url and "/uas/" not in driver.current_url:
+            return None
+        for line in driver.find_element(By.TAG_NAME, "body").text.splitlines():
+            lowered = line.lower().replace("’", "'")     # LinkedIn uses curly apostrophes
+            if any(phrase in lowered for phrase in _LOGIN_ERROR_PHRASES):
+                return line.strip()
+    except Exception:
+        pass
+    return None
 #>
 
 
@@ -1540,8 +1594,12 @@ def main() -> None:
         alert_title = "Error Occurred. Closing Browser!"
         validate_config()
         
-        if not os.path.exists(default_resume_path):
-            pyautogui.alert(text='Your default resume "{}" is missing! Please update it\'s folder path "default_resume_path" in config.py\n\nOR\n\nAdd a resume with exact name and path (check for spelling mistakes including cases).\n\n\nFor now the bot will continue using your previous upload from LinkedIn!'.format(default_resume_path), title="Missing Resume", button="OK")
+        if not default_resume_path or not os.path.isfile(default_resume_path):
+            msg = ('No resume found{}. Upload one in the control panel (Profile tab > Resume), '
+                   'or set "default_resume_path" in config/questions.py. For now the tool keeps using '
+                   'the resume you last uploaded on LinkedIn.').format(f' at "{default_resume_path}"' if default_resume_path else "")
+            pyautogui.alert(text=msg, title="Missing Resume", button="OK")
+            print_lg(f"{ACTION_REQUIRED} {msg}")
             useNewResume = False
         
         # Login to LinkedIn
@@ -1572,6 +1630,9 @@ def main() -> None:
                 break
         
 
+    except LoginRequiredError as e:
+        print_lg(f"{ACTION_REQUIRED} {e}")
+        pyautogui.alert(str(e), "Login Required")
     except (NoSuchWindowException, WebDriverException) as e:
         logger.error("The browser window was closed or the session became invalid. Exiting.", exc_info=e)
     except Exception as e:

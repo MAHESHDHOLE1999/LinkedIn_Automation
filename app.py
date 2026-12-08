@@ -171,7 +171,7 @@ def _coerce(field_type: str, value):
     Coerce an incoming JSON value into the type declared for the field in the
     schema. Raises ValueError on invalid numbers so the caller can reject them.
     '''
-    if field_type in ("text", "password", "textarea", "select"):
+    if field_type in ("text", "password", "textarea", "select", "resume"):
         return "" if value is None else str(value)
 
     if field_type == "number":
@@ -470,6 +470,101 @@ def api_save_config():
     changed = ", ".join("%s.%s" % (s, k) for s, vals in coerced.items() for k in vals)
     _audit("CONFIG", "saved: " + (changed or "(no changes)"))
     return jsonify(_masked(current))
+
+
+# ===========================================================================
+# Resume upload. The file is saved under "all resumes/uploaded/" (git-ignored)
+# and questions.default_resume_path in user_config.json is pointed at it.
+# ===========================================================================
+RESUME_DIR = os.path.join(ROOT, "all resumes", "uploaded")
+RESUME_MAX_BYTES = 2 * 1024 * 1024      # LinkedIn's Easy Apply limit
+# Extension -> leading "magic" bytes, so a renamed .exe or image is refused.
+RESUME_TYPES = {
+    ".pdf": (b"%PDF-",),
+    ".docx": (b"PK\x03\x04",),
+    ".doc": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",),
+}
+# Cap the whole request a little above the file limit (multipart overhead); Flask
+# answers anything larger with 413, which _too_large turns into a readable message.
+app.config["MAX_CONTENT_LENGTH"] = RESUME_MAX_BYTES + 64 * 1024
+
+
+def _resume_error(message: str, status: int = 400):
+    return jsonify({"ok": False, "error": message}), status
+
+
+@app.errorhandler(413)
+def _too_large(_err):
+    return _resume_error("That file is too big. LinkedIn accepts resumes up to 2 MB - "
+                         "please export a smaller PDF and try again.", 413)
+
+
+def _resume_info() -> dict:
+    '''What resume the bot will use right now (path relative to the project).'''
+    path = str(_effective_config().get("questions", {}).get("default_resume_path") or "")
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    exists = bool(path) and os.path.isfile(full)
+    return {"path": path, "name": os.path.basename(path) if path else "",
+            "exists": exists, "size": os.path.getsize(full) if exists else 0}
+
+
+@app.route('/api/resume', methods=['GET'])
+def api_get_resume():
+    return jsonify(_resume_info())
+
+
+@app.route('/api/resume', methods=['POST'])
+def api_upload_resume():
+    '''Accept one PDF/DOC/DOCX (max 2 MB), store it, and make it the default resume.'''
+    from werkzeug.utils import secure_filename
+
+    upload = request.files.get("resume")
+    if upload is None or not upload.filename:
+        return _resume_error("Please choose a resume file to upload.")
+    ext = os.path.splitext(upload.filename)[1].lower()
+    if ext not in RESUME_TYPES:
+        return _resume_error("Unsupported file type '%s'. Please upload a PDF, DOC or DOCX file." % (ext or "none"))
+
+    data = upload.read(RESUME_MAX_BYTES + 1)
+    if not data:
+        return _resume_error("That file is empty. Please choose your actual resume file.")
+    if len(data) > RESUME_MAX_BYTES:
+        return _resume_error("That file is too big. LinkedIn accepts resumes up to 2 MB - "
+                             "please export a smaller PDF and try again.", 413)
+    if not data.startswith(RESUME_TYPES[ext]):
+        return _resume_error("This file doesn't look like a real %s (it may be damaged or renamed). "
+                             "Please re-export your resume as PDF and upload that." % ext[1:].upper())
+
+    # secure_filename drops path parts and odd characters; non-Latin names can end up empty.
+    name = secure_filename(upload.filename) or ("resume" + ext)
+    if not name.lower().endswith(ext):
+        name += ext
+    try:
+        os.makedirs(RESUME_DIR, exist_ok=True)
+        # Write to a temp file then swap, so a failed write never leaves half a resume.
+        tmp_path = os.path.join(RESUME_DIR, ".upload.tmp")
+        with open(tmp_path, "wb") as out:
+            out.write(data)
+        os.replace(tmp_path, os.path.join(RESUME_DIR, name))
+        # Keep only the current upload in this folder (it's ours; nothing else lives here).
+        for old in os.listdir(RESUME_DIR):
+            if old != name:
+                try:
+                    os.remove(os.path.join(RESUME_DIR, old))
+                except OSError:
+                    pass
+        current = _overrides.load_user_config()
+        if not isinstance(current.get("questions"), dict):
+            current["questions"] = {}
+        current["questions"]["default_resume_path"] = "all resumes/uploaded/" + name
+        with open(USER_CONFIG_PATH, "w", encoding="utf-8") as file:
+            json.dump(current, file, indent=2, ensure_ascii=False)
+    except OSError as err:
+        return _resume_error("Could not save the resume on this computer: %s. "
+                             "Check the project folder isn't read-only and the disk isn't full." % err, 500)
+
+    _audit("RESUME", "uploaded %s (%d bytes)" % (name, len(data)))
+    return jsonify(dict(_resume_info(), ok=True))
 
 
 def _preflight() -> str | None:

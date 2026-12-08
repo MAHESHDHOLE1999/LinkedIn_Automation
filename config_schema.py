@@ -21,7 +21,7 @@ Each field is a dict:
                        questions, search, settings),
       "key":           the variable name in that module,
       "label":         short human label,
-      "type":          one of text, password, textarea, number, bool, select, list,
+      "type":          one of text, password, resume, textarea, number, bool, select, list,
       "help":          plain-language explanation (from the config comments),
       "options":       list of allowed values (select fields only),
       "advanced":      (optional) True -> shown under a collapsible "Advanced
@@ -36,6 +36,7 @@ Each field is a dict:
 Field types:
     text      - single line of text
     password  - single line, masked in the browser (with a show/hide toggle)
+    resume    - file upload (PDF/DOC/DOCX); the value is the stored file's path
     textarea  - multi-line text
     number    - stored as a number (int/float), not quoted
     bool      - True / False checkbox
@@ -147,8 +148,8 @@ SCHEMA = [
                "The link to your LinkedIn profile, e.g. https://www.linkedin.com/in/yourname ."),
             _f("Profile", "questions", "website", "Portfolio website", "text",
                "Link to your portfolio or personal website. Leave blank to skip this question."),
-            _f("Profile", "questions", "default_resume_path", "Default resume path", "text",
-               "Path to the resume file to upload, relative to the project folder, e.g. all resumes/default/resume.pdf . If the file is missing, the tool keeps your last resume on LinkedIn."),
+            _f("Profile", "questions", "default_resume_path", "Resume", "resume",
+               "Upload the resume to send with Easy Apply applications: PDF, DOC or DOCX, up to 2 MB. It is stored only on this computer. If none is uploaded, the tool keeps the resume you last used on LinkedIn."),
             # --- advanced / less-common details ---
             _f("Profile", "personals", "street", "Street address", "text",
                "Your street address. Some applications require it.", advanced=True),
