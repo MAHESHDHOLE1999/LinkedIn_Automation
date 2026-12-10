@@ -111,6 +111,14 @@ dailyEasyApplyLimitReached = False
 
 
 stopped_by_wall = False     # set when LinkedIn shows a security check / sign-in wall
+stop_reason = ""            # why the run ended early, shown in the summary so "0 applied" is never silent
+
+
+def set_stop_reason(reason: str) -> None:
+    '''Remember the first reason the run stopped early (later ones are consequences of it).'''
+    global stop_reason
+    if not stop_reason:
+        stop_reason = reason
 
 
 def application_cap_reached() -> bool:
@@ -1249,13 +1257,16 @@ def apply_to_jobs(search_terms: list[str]) -> None:
         # Did LinkedIn change the page? Cards and the filters button are what every run needs.
         if safety.block_detected(driver):
             stopped_by_wall = True
-            print_lg("LinkedIn is asking for a security check / sign-in. Stopping so you can handle it by hand.")
+            set_stop_reason("LinkedIn showed a security check / sign-in page. Complete it in Chrome, then start again.")
+            print_lg(f"{ACTION_REQUIRED} {stop_reason}")
             return
         if not safety.layout_ok(driver, "//li[@data-occludable-job-id]", '//button[normalize-space()="All filters"]'):
             layout_misses += 1
-            logger.warning('The job search page for "%s" does not look as expected (LinkedIn may have changed it). Misses in a row: %d', searchTerm, layout_misses)
+            print_lg(f'No job cards found for "{searchTerm}" (no results, or LinkedIn changed the page). Skipping it. Misses in a row: {layout_misses}')
             if layout_misses >= 3:
-                print_lg("\n###############  The LinkedIn page layout looks different from what this tool expects (3 searches in a row). Stopping instead of guessing; the tool needs an update.  ###############\n")
+                set_stop_reason("No job cards found for 3 searches in a row. Check that you're logged in and that "
+                                "the search shows results in Chrome; if it does, LinkedIn changed its page and the tool needs an update.")
+                print_lg(f"{ACTION_REQUIRED} {stop_reason}")
                 return
             continue
         layout_misses = 0
@@ -1283,11 +1294,13 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     if current_count >= switch_number: break
                     if safety.block_detected(driver):
                         stopped_by_wall = True
-                        print_lg("\n###############  LinkedIn is asking for a security check / sign-in. Stopping so you can handle it by hand, then start again.  ###############\n")
+                        set_stop_reason("LinkedIn showed a security check / sign-in page. Complete it in Chrome, then start again.")
+                        print_lg(f"{ACTION_REQUIRED} {stop_reason}")
                         screenshot(driver, "wall", "Security check")
                         return
                     if application_cap_reached():
-                        print_lg("\n###############  Application cap reached (per run or per day). Stopping to keep your account safe.  ###############\n")
+                        set_stop_reason("Application limit reached (max_applications_per_run / max_applications_per_day in Run settings).")
+                        print_lg(f"\n###############  {stop_reason} Stopping to keep your account safe.  ###############\n")
                         return
                     print_lg("\n-@-\n")
 
@@ -1556,6 +1569,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
             raise e  # let the outer handler deal with it
         except Exception as e:
             logger.error("Could not read the job listings.")
+            set_stop_reason(f"Error while reading the job list for \"{searchTerm}\": {e}")
             critical_error_log("In Applier", e)
             try:
                 print_lg(driver.page_source, pretty=True)
@@ -1631,6 +1645,7 @@ def main() -> None:
         
 
     except LoginRequiredError as e:
+        set_stop_reason(str(e))
         print_lg(f"{ACTION_REQUIRED} {e}")
         pyautogui.alert(str(e), "Login Required")
     except (NoSuchWindowException, WebDriverException) as e:
@@ -1640,6 +1655,10 @@ def main() -> None:
         pyautogui.alert(e,alert_title)
     finally:
         summary = "Total runs: {}\nJobs Easy Applied: {}\nExternal job links collected: {}\nTotal applied or collected: {}\nFailed jobs: {}\nIrrelevant jobs skipped: {}\n".format(total_runs,easy_applied_count,external_jobs_count,easy_applied_count + external_jobs_count,failed_count,skip_count)
+        if stop_reason:
+            summary += "Main problem: {}\n".format(stop_reason)
+        elif easy_applied_count + external_jobs_count + failed_count + skip_count == 0:
+            summary += "No jobs were processed. See the log above for the reason.\n"
         print_lg(summary)
         print_lg("\n\nTotal runs:                     {}".format(total_runs))
         print_lg("Jobs Easy Applied:              {}".format(easy_applied_count))
